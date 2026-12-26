@@ -22,12 +22,15 @@ def load_model(model_dir, device):
     model = EmbeddingNet(cfg["emb_dim"])
     model.load_state_dict(torch.load(os.path.join(model_dir, "model.pt"), map_location=device))
     model.to(device).eval()
-    tf = transforms.Compose([
+    steps = []
+    if cfg.get("crop"):                                       # models trained with a centre crop (tight face area)
+        steps.append(transforms.CenterCrop(cfg["crop"]))
+    steps += [
         transforms.Resize((cfg["img_size"], cfg["img_size"])),
         transforms.ToTensor(),
         transforms.Normalize(cfg["mean"], cfg["std"]),
-    ])
-    return model, cfg, tf
+    ]
+    return model, cfg, transforms.Compose(steps)
 
 
 @torch.no_grad()

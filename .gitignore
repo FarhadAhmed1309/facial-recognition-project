@@ -222,6 +222,10 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
+
 data/
-*.pt
-*.pth
+.venv/
+saved_model/exp_*/
+saved_model/quick_test/
+
+data/

@@ -1,116 +1,103 @@
 import os
+os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"      # Windows OpenMP workaround
+
 import random
-from collections import defaultdict
 from PIL import Image
 from torch.utils.data import Dataset, Sampler
 from torchvision import transforms
 
 
+def get_transforms(train=True, size=112, crop=None):
+    """crop: centre-crop size in pixels (e.g. 140) applied before resize, keeps mostly the face."""
+    steps = []
+    if crop:
+        steps.append(transforms.CenterCrop(crop))
+    steps.append(transforms.Resize((size, size)))
+    if train:
+        steps += [transforms.RandomHorizontalFlip(),
+                  transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2)]
+    steps += [transforms.ToTensor(), transforms.Normalize([0.5] * 3, [0.5] * 3)]
+    return transforms.Compose(steps)
+
+
+def images_of(root, name):
+    folder = os.path.join(root, name)
+    return sorted(os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".jpg"))
+
+
+def _load(path, transform):
+    img = Image.open(path).convert("RGB")
+    return transform(img) if transform else img
+
+
 class TripletDataset(Dataset):
-    """Har item: (anchor, positive, negative) images + unke labels."""
+    """Random (anchor, positive, negative) triplets. Only people with >= 2 images are used."""
 
     def __init__(self, root, names, transform=None):
-        self.transform = transform
-
-        # {person_name: [image_path, ...]}, sirf 2+ images wale log
-        self.people = {}
-        for name in names:
-            folder = os.path.join(root, name)
-            files = sorted(f for f in os.listdir(folder) if f.endswith(".jpg"))
-            if len(files) >= 2:
-                self.people[name] = [os.path.join(folder, f) for f in files]
-
-        self.names = list(self.people.keys())
+        self.root, self.transform = root, transform
+        self.people = {n: images_of(root, n) for n in names}
+        self.people = {n: p for n, p in self.people.items() if len(p) >= 2}
+        self.names = sorted(self.people)
         self.label_of = {n: i for i, n in enumerate(self.names)}
 
-        # har image ek baar anchor banegi
-        self.samples = [(n, p) for n in self.names for p in self.people[n]]
-
     def __len__(self):
-        return len(self.samples)
-
-    def _load(self, path):
-        img = Image.open(path).convert("RGB")
-        return self.transform(img) if self.transform else img
+        return sum(len(p) for p in self.people.values())
 
     def __getitem__(self, idx):
-        anchor_name, anchor_path = self.samples[idx]
-
-        # positive: same person, alag image
-        positive_path = random.choice(
-            [p for p in self.people[anchor_name] if p != anchor_path]
-        )
-
-        # negative: alag person ki koi bhi image
-        negative_name = random.choice(self.names)
-        while negative_name == anchor_name:
-            negative_name = random.choice(self.names)
-        negative_path = random.choice(self.people[negative_name])
-
-        return (
-            self._load(anchor_path),
-            self._load(positive_path),
-            self._load(negative_path),
-            self.label_of[anchor_name],
-            self.label_of[negative_name],
-        )
+        a_name = random.choice(self.names)
+        a_path, p_path = random.sample(self.people[a_name], 2)
+        n_name = random.choice(self.names)
+        while n_name == a_name:
+            n_name = random.choice(self.names)
+        n_path = random.choice(self.people[n_name])
+        return (_load(a_path, self.transform), _load(p_path, self.transform), _load(n_path, self.transform),
+                self.label_of[a_name], self.label_of[n_name])
 
 
 class FaceDataset(Dataset):
-    """Ek image + uska label (online mining ke liye)."""
+    """(image, label) for every image of the given people (>= 2 images). .labels is a list of ints."""
 
     def __init__(self, root, names, transform=None):
-        self.transform, self.samples = transform, []
+        self.transform = transform
+        self.paths, self.labels = [], []
         label = 0
-        for name in names:
-            folder = os.path.join(root, name)
-            files = sorted(f for f in os.listdir(folder) if f.endswith(".jpg"))
-            if len(files) >= 2:
-                self.samples += [(os.path.join(folder, f), label) for f in files]
-                label += 1
-        self.labels = [l for _, l in self.samples]
+        for n in sorted(names):
+            imgs = images_of(root, n)
+            if len(imgs) < 2:
+                continue
+            self.paths += imgs
+            self.labels += [label] * len(imgs)
+            label += 1
 
     def __len__(self):
-        return len(self.samples)
+        return len(self.paths)
 
     def __getitem__(self, i):
-        path, label = self.samples[i]
-        img = Image.open(path).convert("RGB")
-        return (self.transform(img) if self.transform else img), label
+        return _load(self.paths[i], self.transform), self.labels[i]
 
 
 class PKBatchSampler(Sampler):
-    """Har batch: P alag log, har ke K images."""
+    """Each batch = P random people x K images each (batch size P*K)."""
 
-    def __init__(self, labels, P, K, n_batches):
-        self.by_label = defaultdict(list)
+    def __init__(self, labels, P=16, K=4, n_batches=150):
+        self.P, self.K, self.n_batches = P, K, n_batches
+        self.by_label = {}
         for i, l in enumerate(labels):
-            self.by_label[l].append(i)
-        self.ids, self.P, self.K, self.n = list(self.by_label), P, K, n_batches
-
-    def __iter__(self):
-        for _ in range(self.n):
-            batch = []
-            for l in random.sample(self.ids, self.P):
-                idx = self.by_label[l]
-                batch += random.sample(idx, self.K) if len(idx) >= self.K else random.choices(idx, k=self.K)
-            yield batch
+            self.by_label.setdefault(l, []).append(i)
+        self.classes = list(self.by_label)
 
     def __len__(self):
-        return self.n
+        return self.n_batches
+
+    def __iter__(self):
+        for _ in range(self.n_batches):
+            batch = []
+            for c in random.sample(self.classes, self.P):
+                idxs = self.by_label[c]
+                chosen = random.sample(idxs, self.K) if len(idxs) >= self.K else random.choices(idxs, k=self.K)
+                batch += chosen
+            yield batch
 
 
-def get_transforms(train=True, size=112):
-    if train:
-        return transforms.Compose([
-            transforms.Resize((size, size)),
-            transforms.RandomHorizontalFlip(),
-            transforms.ColorJitter(brightness=0.2, contrast=0.2),
-            transforms.ToTensor(),
-            transforms.Normalize([0.5] * 3, [0.5] * 3),
-        ])
-    return transforms.Compose([
-        transforms.Resize((size, size)),
-        transforms.ToTensor(),
-        transforms.Normalize([0.5] * 3, [0.5] * 3),
-    ])
+if __name__ == "__main__":
+    print("This is a library file. Run it through train.py / evaluate.py instead.")
