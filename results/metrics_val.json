@@ -1,0 +1,45 @@
+{
+  "verification": {
+    "threshold_from_val": 1.12,
+    "accuracy": 0.8878333333333334,
+    "auc": 0.9570017777777778,
+    "test_tuned_threshold": 1.0729765892028809,
+    "test_tuned_accuracy": 0.8896666666666667,
+    "n_pairs": 6000
+  },
+  "identification": {
+    "threshold": 1.12,
+    "gallery_people": 252,
+    "known_queries": 832,
+    "unknown_queries": 1000,
+    "nearest": {
+      "known_accuracy": 0.5492788461538461,
+      "known_wrongly_rejected_as_unknown": 0.0,
+      "known_misidentified": 0.45072115384615385,
+      "unknown_correctly_rejected": 0.0,
+      "unknown_false_accept": 1.0
+    },
+    "centroid": {
+      "known_accuracy": 0.5865384615384616,
+      "known_wrongly_rejected_as_unknown": 0.0,
+      "known_misidentified": 0.41346153846153844,
+      "unknown_correctly_rejected": 0.0,
+      "unknown_false_accept": 1.0
+    },
+    "best_threshold_sweep": {
+      "nearest": {
+        "threshold": 0.64,
+        "known_accuracy": 0.30649038461538464,
+        "unknown_rejected": 0.927,
+        "balanced_score": 0.6167451923076923
+      },
+      "centroid": {
+        "threshold": 0.6599999999999999,
+        "known_accuracy": 0.36899038461538464,
+        "unknown_rejected": 0.895,
+        "balanced_score": 0.6319951923076923
+      }
+    },
+    "split": "val"
+  }
+}
