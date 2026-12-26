@@ -229,3 +229,5 @@ saved_model/exp_*/
 saved_model/quick_test/
 
 data/
+
+backend/gallery.json
