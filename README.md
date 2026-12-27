@@ -222,3 +222,20 @@ live test with a few enrolled people.
 ## References
 - F. Schroff, D. Kalenichenko, J. Philbin. *FaceNet: A Unified Embedding for Face Recognition and Clustering.* CVPR 2015.
 - G. B. Huang et al. *Labeled Faces in the Wild.* UMass Amherst TR 07-49, 2007.
+
+### Second model: ImageNet-pretrained ResNet18 (transfer learning)
+Same pipeline and data split, but the network is an ImageNet-pretrained ResNet18 whose classification layer is
+replaced by a new 128-neuron embedding layer (`src/model_pretrained.py`, `train_pretrained.py`,
+`evaluate_pretrained.py`, notebook `05_pretrained.ipynb`). The from-scratch network is unchanged and is the baseline.
+Fine-tuned for 15 epochs (learning rate 1e-3 for the new layer, 1e-4 for the backbone, cosine schedule).
+
+| Test, 252 unseen identities | Custom CNN | ResNet18 pretrained |
+|---|---|---|
+| Verification accuracy | 0.892 | 0.905 |
+| AUC | 0.959 | 0.965 |
+| Identification: known correct / unknown rejected | 30.4 % / 90.5 % | 28.3 % / 89.9 % |
+| Model size | 5 MB | 45 MB |
+
+The pretrained backbone improves verification slightly, but open-set identification is not better (the differences
+are within run-to-run noise). The limiting factor is the small amount of data per identity, not the capacity of the network.
+The application uses the [custom / pretrained] model (`MODEL_DIR`).

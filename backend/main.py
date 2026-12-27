@@ -7,29 +7,43 @@ from typing import List
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from backend.face_service import FaceService, FACE_FRAC
 
-MODEL_DIR = os.environ.get("MODEL_DIR", "saved_model")
+# The two models shown in the UI (first one is the default). Edit these names if your folders change.
+MODEL_DIRS = ["saved_model", "saved_model_pretrained"]
 DEFAULT_THRESHOLD = float(os.environ.get("ID_THRESHOLD", 0.6))   # identification threshold (adjustable in the UI)
 MAX_PROCESSED_FRAMES = 3000                                       # safety limit for one video
 
-svc = None
+services = {}                                                     # model name -> FaceService
 
 
 @asynccontextmanager
 async def lifespan(app):
-    global svc
-    svc = FaceService(MODEL_DIR)          # the model is loaded ONCE here, not per request
-    print(f"model loaded from {MODEL_DIR} on {svc.device} | gallery: {len(svc.gallery)} people")
+    for model_dir in MODEL_DIRS:
+        name = os.path.basename(os.path.normpath(model_dir))
+        # every model has its own gallery file: embeddings of different networks cannot be compared with each other
+        services[name] = FaceService(model_dir, f"backend/gallery_{name}.json")   # loaded ONCE at start-up
+        print(f"model '{name}' loaded on {services[name].device} | gallery: {len(services[name].gallery)} people")
+    if not services:
+        raise RuntimeError("MODEL_DIRS is empty.")
     yield
 
 
 app = FastAPI(title="Face Recognition API", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+def get_service(model: str = Query(None)):
+    """Picks the model named in ?model=...; without it the first one is used."""
+    if model is None:
+        return next(iter(services.values()))
+    if model not in services:
+        raise HTTPException(404, f"Unknown model '{model}'.")
+    return services[model]
 
 
 def decode_image(data: bytes):
@@ -41,25 +55,28 @@ def decode_image(data: bytes):
 
 # ---------------------------------------------------------------- info
 @app.get("/api/health")
-def health():
+def health(svc: FaceService = Depends(get_service)):
     return {"status": "ok", "device": svc.device, "gallery_people": len(svc.gallery)}
 
 
 @app.get("/api/config")
 def config():
-    return {"default_threshold": DEFAULT_THRESHOLD, "frame_skip_options": [2, 3, 4], "default_frame_skip": 3,
+    keys = ("arch", "emb_dim", "img_size", "crop", "margin", "mining", "best_val_acc")
+    return {"frame_skip_options": [2, 3, 4], "default_frame_skip": 3,
             "methods": ["centroid", "nearest"], "face_frac": FACE_FRAC,
-            "model": {k: svc.cfg.get(k) for k in ("arch", "emb_dim", "img_size", "crop", "margin", "mining", "best_val_acc")}}
+            "models": [{"id": name, "default_threshold": s.cfg.get("threshold", DEFAULT_THRESHOLD),
+                        "info": {k: s.cfg.get(k) for k in keys}} for name, s in services.items()]}
 
 
 # ---------------------------------------------------------------- gallery
 @app.get("/api/gallery")
-def gallery():
+def gallery(svc: FaceService = Depends(get_service)):
     return svc.list_gallery()
 
 
 @app.post("/api/enroll")
-def enroll(name: str = Form(...), files: List[UploadFile] = File(...)):
+def enroll(name: str = Form(...), files: List[UploadFile] = File(...),
+           svc: FaceService = Depends(get_service)):
     name = name.strip()
     if not name or len(name) > 40:
         raise HTTPException(400, "Enter a name (1 to 40 characters).")
@@ -71,7 +88,7 @@ def enroll(name: str = Form(...), files: List[UploadFile] = File(...)):
 
 
 @app.delete("/api/gallery/{name}")
-def delete_person(name: str):
+def delete_person(name: str, svc: FaceService = Depends(get_service)):
     if not svc.delete(name):
         raise HTTPException(404, f"{name} is not in the gallery.")
     return {"deleted": name}
@@ -80,7 +97,7 @@ def delete_person(name: str):
 # ---------------------------------------------------------------- recognition
 @app.post("/api/recognize/image")
 def recognize_image(file: UploadFile = File(...), threshold: float = Query(DEFAULT_THRESHOLD),
-                    method: str = Query("centroid")):
+                    method: str = Query("centroid"), svc: FaceService = Depends(get_service)):
     img = decode_image(file.file.read())
     t0 = time.perf_counter()
     faces = svc.recognize(img, threshold, method)
@@ -91,14 +108,15 @@ def recognize_image(file: UploadFile = File(...), threshold: float = Query(DEFAU
 
 @app.post("/api/recognize/frame")
 def recognize_frame(file: UploadFile = File(...), threshold: float = Query(DEFAULT_THRESHOLD),
-                    method: str = Query("centroid")):
+                    method: str = Query("centroid"), svc: FaceService = Depends(get_service)):
     """One webcam frame (JPEG). The browser decides which frames to send (frame skipping)."""
-    return recognize_image(file, threshold, method)
+    return recognize_image(file, threshold, method, svc)
 
 
 @app.post("/api/recognize/video")
 def recognize_video(file: UploadFile = File(...), frame_skip: int = Query(3, ge=1, le=10),
-                    threshold: float = Query(DEFAULT_THRESHOLD), method: str = Query("centroid")):
+                    threshold: float = Query(DEFAULT_THRESHOLD), method: str = Query("centroid"),
+                    svc: FaceService = Depends(get_service)):
     """Processes every `frame_skip`-th frame (2, 3 or 4 in the UI). The browser draws the boxes on the video."""
     with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as tmp:
         tmp.write(file.file.read())

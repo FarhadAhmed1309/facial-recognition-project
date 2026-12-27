@@ -18,7 +18,7 @@
       <div class="logo"><i class="bi bi-person-bounding-box"></i></div>
       <div>
         <h1 class="hero-title">FaceID Studio</h1>
-        <div class="hero-sub">Face recognition with a Siamese network trained from scratch on LFW</div>
+        <div class="hero-sub">Face recognition on LFW with a from-scratch and a pretrained model</div>
       </div>
     </div>
     <span id="status" class="status-pill"><span class="dot"></span>connecting...</span>
@@ -31,7 +31,12 @@
   <!-- shared settings -->
   <section class="card app-card toolbar">
     <div class="card-body row g-3 align-items-center">
-      <div class="col-lg-5">
+      <div class="col-lg-3 col-md-6">
+        <label for="model" class="field-label"><i class="bi bi-cpu"></i> Model</label>
+        <select id="model" class="form-select"></select>
+        <div id="modelInfo" class="model-chips mt-2"><span class="chip">loading...</span></div>
+      </div>
+      <div class="col-lg-6 col-md-6">
         <div class="d-flex justify-content-between align-items-baseline">
           <label for="thr" class="field-label"><i class="bi bi-sliders2"></i> Identification threshold</label>
           <span class="thr-value" id="thrVal">0.66</span>
@@ -45,10 +50,6 @@
           <option value="centroid">Class centroid</option>
           <option value="nearest">Nearest neighbour</option>
         </select>
-      </div>
-      <div class="col-lg-4 col-md-6">
-        <div class="field-label"><i class="bi bi-cpu"></i> Model</div>
-        <div id="modelInfo" class="model-chips"><span class="chip">loading...</span></div>
       </div>
     </div>
   </section>
@@ -185,7 +186,7 @@
   </div>
 </main>
 
-<footer class="footer">ANN &amp; Deep Learning project | PyTorch, FastAPI, OpenCV (detection only) | model trained from scratch, no pretrained face weights</footer>
+<footer class="footer">ANN &amp; Deep Learning project | PyTorch, FastAPI, OpenCV (detection only)</footer>
 
 <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
