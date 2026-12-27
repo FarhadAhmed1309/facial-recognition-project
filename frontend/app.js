@@ -162,7 +162,7 @@ $("#vidGo").on("click", function () {
 })();
 
 // ------------------------------------------------------------- WEBCAM
-let camRunning = false, camSending = false, camFrames = 0, camFaces = [], camTimes = [];
+let camRunning = false, camSending = false, camFrames = 0, camFaces = [], camTimes = [], camMiss = 0;
 function stopWebcam() {
   camRunning = false; stopStream($("#cam")[0]);
   $("#camStart").prop("disabled", false); $("#camStop").prop("disabled", true);
@@ -172,7 +172,7 @@ $("#camStart").on("click", function () {
   const v = $("#cam")[0];
   openCamera(v).then(() => {
     const o = $("#camOverlay")[0]; o.width = v.videoWidth; o.height = v.videoHeight;
-    camRunning = true; camFrames = 0; camFaces = []; camTimes = [];
+    camRunning = true; camFrames = 0; camFaces = []; camTimes = []; camMiss = 0;
     $("#camStart").prop("disabled", true); $("#camStop").prop("disabled", false); $("#fpsBadge").removeClass("d-none").text("-- FPS");
     schedule();
   }).catch(() => {});
@@ -196,7 +196,9 @@ function sendCamFrame(v) {
     const fd = new FormData(); fd.append("file", blob, "frame.jpg");
     return post("/recognize/frame?" + qs(), fd);
   }).then(r => {
-    camFaces = r.faces; faceList($("#camList"), r.faces);
+    if (r.faces.length) { camFaces = r.faces; camMiss = 0; }        // keep the last boxes for 2 missed frames (Haar detector flickers)
+    else if (++camMiss >= 3) { camFaces = []; }
+    faceList($("#camList"), camFaces);
     const now = performance.now(); camTimes.push(now); camTimes = camTimes.filter(t => now - t < 2000);
     const fps = camTimes.length > 1 ? (camTimes.length - 1) * 1000 / (now - camTimes[0]) : 0;
     $("#fpsBadge").text(`${fps.toFixed(1)} FPS`);

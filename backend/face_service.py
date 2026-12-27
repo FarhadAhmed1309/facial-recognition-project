@@ -33,8 +33,11 @@ class FaceService:
                   transforms.Normalize(self.cfg["mean"], self.cfg["std"])]
         self.tf = transforms.Compose(steps)
 
-        self.detector = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-        assert not self.detector.empty(), "could not load the Haar cascade"
+        # two Haar cascades: alt2 is more accurate, default catches some faces alt2 misses
+        self.detectors = [cv2.CascadeClassifier(cv2.data.haarcascades + n)
+                          for n in ("haarcascade_frontalface_alt2.xml", "haarcascade_frontalface_default.xml")]
+        assert all(not d.empty() for d in self.detectors), "could not load the Haar cascades"
+        self.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
 
         self.lock = threading.Lock()
         self.gallery_path = gallery_path
@@ -63,13 +66,47 @@ class FaceService:
             return True
 
     # ---------- detection and embedding ----------
+    @staticmethod
+    def _iou(a, b):
+        ax, ay, aw, ah = a; bx, by, bw, bh = b
+        iw = max(0, min(ax + aw, bx + bw) - max(ax, bx)); ih = max(0, min(ay + ah, by + bh) - max(ay, by))
+        inter = iw * ih
+        return inter / float(aw * ah + bw * bh - inter + 1e-9)
+
+    def _find(self, gray):
+        """Union of both cascades (so a second person is not missed); overlapping boxes are merged."""
+        found = []
+        for det in self.detectors:
+            for b in det.detectMultiScale(gray, scaleFactor=1.08, minNeighbors=5, minSize=(40, 40)):
+                found.append(tuple(int(v) for v in b))
+        found.sort(key=lambda b: -b[2] * b[3])                  # biggest first, keep it, drop its duplicates
+        keep = []
+        for b in found:
+            if all(self._iou(b, k) < 0.3 for k in keep):
+                keep.append(b)
+        return keep
+
     def detect(self, bgr):
-        """Returns boxes (x, y, w, h) in the ORIGINAL image coordinates."""
+        """Returns boxes (x, y, w, h) in the ORIGINAL image coordinates.
+        Tries two cascades; if nothing is found it also tries the picture tilted by +-20 degrees."""
         h, w = bgr.shape[:2]
         scale = min(1.0, DETECT_MAX_SIDE / max(h, w))
         small = cv2.resize(bgr, None, fx=scale, fy=scale) if scale < 1 else bgr
-        gray = cv2.equalizeHist(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))
-        boxes = self.detector.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(50, 50))
+        gray = self.clahe.apply(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))
+        boxes = self._find(gray)
+        if not boxes:
+            sh, sw = gray.shape
+            for angle in (-20, 20):
+                M = cv2.getRotationMatrix2D((sw / 2, sh / 2), angle, 1.0)
+                rot = cv2.warpAffine(gray, M, (sw, sh))
+                found = self._find(rot)
+                if found:
+                    inv = cv2.invertAffineTransform(M)
+                    boxes = []
+                    for (x, y, bw, bh) in found:
+                        cx, cy = inv @ np.array([x + bw / 2.0, y + bh / 2.0, 1.0])
+                        boxes.append((int(cx - bw / 2), int(cy - bh / 2), bw, bh))
+                    break
         return [tuple(int(round(v / scale)) for v in b) for b in boxes]
 
     def crop_face(self, bgr, box):
