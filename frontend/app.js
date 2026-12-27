@@ -1,5 +1,7 @@
 const API = "/api";                       // same server (FastAPI also serves this page)
 let cfg = null;
+const model = () => $("#model").val() || "";
+const mq = (m = model()) => `model=${encodeURIComponent(m)}`;
 
 // ------------------------------------------------------------- helpers
 function esc(s) { return $("<div>").text(s).html(); }
@@ -22,7 +24,7 @@ function apiError(xhr) {
 function post(url, fd) {
   return $.ajax({ url: API + url, method: "POST", data: fd, processData: false, contentType: false });
 }
-function qs() { return `threshold=${$("#thr").val()}&method=${$("#method").val()}`; }
+function qs() { return `threshold=${$("#thr").val()}&method=${$("#method").val()}&${mq()}`; }
 function setStatus(online, text) {
   $("#status").attr("class", "status-pill " + (online ? "online" : "offline")).html(`<span class="dot"></span>${esc(text)}`);
 }
@@ -100,13 +102,10 @@ $(function () {
 
   $.getJSON(API + "/config").done(c => {
     cfg = c;
-    $("#thr").val(c.default_threshold).trigger("input");
     fillSkip($("#vidSkip")); fillSkip($("#camSkip"));
-    const m = c.model;
-    $("#modelInfo").html([m.arch || "custom CNN", `${m.emb_dim}-D embedding`, `${m.img_size}px input`, `crop ${m.crop ?? "none"}`, `val acc ${m.best_val_acc}`]
-      .map(t => `<span class="chip">${esc(String(t))}</span>`).join(""));
+    c.models.forEach(m => $("#model").append($("<option>").val(m.id).text(m.id)));
     setStatus(true, "server online");
-    loadGallery();
+    selectModel();
   }).fail(xhr => { setStatus(false, "server offline"); apiError(xhr); });
 
   // stop cameras when leaving their tab
@@ -117,6 +116,25 @@ $(function () {
     if (t === "#tab-video") $("#vid")[0].pause();
   });
 });
+
+// ------------------------------------------------------------- MODEL SWITCH
+function selectModel() {
+  const sel = cfg.models.find(x => x.id === model()), m = sel.info;
+  $("#thr").val(sel.default_threshold).trigger("input");
+  $("#modelInfo").html([m.arch || "custom CNN", `${m.emb_dim}-D embedding`, `${m.img_size}px input`, `crop ${m.crop ?? "none"}`, `val acc ${m.best_val_acc}`]
+    .map(t => `<span class="chip">${esc(String(t))}</span>`).join(""));
+  // results of the previous model must not stay on screen
+  const img = $("#imgCanvas").data("img");
+  if (img) $("#imgCanvas")[0].getContext("2d").drawImage(img, 0, 0);
+  $("#imgStats, #camStats").empty();
+  $("#imgList, #camList").html('<li class="empty">Nothing yet</li>');
+  vidResults = []; drawFaces($("#vidOverlay")[0], []);
+  $("#vidStats").html('<span class="text-muted">Process the video with this model.</span>');
+  camFaces = []; camTimes = []; camMiss = 0;
+  $("#galList").empty(); $("#galCount").text(0);
+  loadGallery();
+}
+$("#model").on("change", selectModel);
 
 // ------------------------------------------------------------- IMAGE
 $("#imgFile").on("change", function () {
@@ -135,8 +153,10 @@ $("#imgFile").on("change", function () {
 $("#imgGo").on("click", function () {
   const f = $("#imgFile")[0].files[0]; if (!f) return;
   const fd = new FormData(); fd.append("file", f);
+  const used = model();
   const $b = $(this).prop("disabled", true).html('<span class="spinner-border spinner-border-sm me-2"></span>Working...');
   post("/recognize/image?" + qs(), fd).done(r => {
+    if (used !== model()) return;
     const c = $("#imgCanvas")[0], ctx = c.getContext("2d");
     ctx.drawImage($("#imgCanvas").data("img"), 0, 0);                  // redraw the clean picture, then the boxes
     const tmp = document.createElement("canvas"); tmp.width = c.width; tmp.height = c.height;
@@ -160,8 +180,10 @@ $("#vidFile").on("change", function () {
 $("#vidGo").on("click", function () {
   const f = $("#vidFile")[0].files[0]; if (!f) return;
   const fd = new FormData(); fd.append("file", f);
+  const used = model();
   $(this).prop("disabled", true); $("#vidBusy").removeClass("d-none");
   post(`/recognize/video?frame_skip=${$("#vidSkip").val()}&` + qs(), fd).done(r => {
+    if (used !== model()) return;
     vidResults = r.results;
     const o = $("#vidOverlay")[0]; o.width = r.width; o.height = r.height;
     $("#vidStats").html(`Video: <b>${r.total_frames}</b> frames at ${r.video_fps} fps<br>
@@ -212,10 +234,12 @@ function onCamFrame() {
 }
 function sendCamFrame(v) {
   camSending = true;
+  const used = model();
   frameBlob(v).then(blob => {
     const fd = new FormData(); fd.append("file", blob, "frame.jpg");
     return post("/recognize/frame?" + qs(), fd);
   }).then(r => {
+    if (used !== model()) return;
     if (r.faces.length) { camFaces = r.faces; camMiss = 0; }        // keep the last boxes for 2 missed frames (Haar detector flickers)
     else if (++camMiss >= 3) { camFaces = []; }
     faceList($("#camList"), camFaces);
@@ -229,7 +253,9 @@ function sendCamFrame(v) {
 
 // ------------------------------------------------------------- GALLERY
 function loadGallery() {
-  $.getJSON(API + "/gallery").done(list => {
+  const used = model();
+  $.getJSON(API + "/gallery?" + mq(used)).done(list => {
+    if (used !== model()) return;
     $("#galCount").text(list.length); $("#galList").empty(); $("#galEmpty").toggle(!list.length);
     list.forEach(p => $("#galList").append(`<li class="face-card known">
       <div class="avatar">${esc(p.name.charAt(0).toUpperCase())}</div>
@@ -239,15 +265,16 @@ function loadGallery() {
 }
 $("#galList").on("click", ".del", function () {
   const name = $(this).data("name");
-  if (!confirm(`Remove ${name} from the gallery?`)) return;
-  $.ajax({ url: API + "/gallery/" + encodeURIComponent(name), method: "DELETE" })
+  const used = model();
+  if (!confirm(`Remove ${name} from the ${used} gallery?`)) return;
+  $.ajax({ url: API + "/gallery/" + encodeURIComponent(name) + "?" + mq(used), method: "DELETE" })
     .done(() => { showOk(`${name} removed.`); loadGallery(); }).fail(apiError);
 });
-function enrol(name, files, $btn, labelHtml) {
+function enrol(name, files, $btn, labelHtml, used = model()) {
   const fd = new FormData(); fd.append("name", name);
   files.forEach(f => fd.append("files", f.blob || f, f.name || "photo.jpg"));
   $btn.prop("disabled", true).html('<span class="spinner-border spinner-border-sm me-2"></span>Working...');
-  return post("/enroll", fd).done(r => { showOk(`${r.name} enrolled (${r.images_used} of ${r.images_received} photos had a usable face).`); loadGallery(); })
+  return post("/enroll?" + mq(used), fd).done(r => { showOk(`${r.name} enrolled in ${used} (${r.images_used} of ${r.images_received} photos had a usable face).`); loadGallery(); })
     .fail(apiError).always(() => $btn.prop("disabled", false).html(labelHtml));
 }
 $("#enUpload").on("click", function () {
@@ -263,8 +290,8 @@ $("#enCamStart").on("click", function () {
 $("#enCapture").on("click", async function () {
   const name = $("#enName").val().trim();
   if (!name) return showError("Enter a name first.");
-  const v = $("#enCam")[0], files = [];
+  const v = $("#enCam")[0], files = [], used = model();
   $(this).prop("disabled", true).html('<span class="spinner-border spinner-border-sm me-2"></span>Capturing...');
   for (let i = 0; i < 5; i++) { files.push({ blob: await frameBlob(v), name: `cap${i}.jpg` }); await new Promise(r => setTimeout(r, 500)); }
-  enrol(name, files, $(this), '<i class="bi bi-camera-fill"></i> Capture 5 and enrol');
+  enrol(name, files, $(this), '<i class="bi bi-camera-fill"></i> Capture 5 and enrol', used);
 });
