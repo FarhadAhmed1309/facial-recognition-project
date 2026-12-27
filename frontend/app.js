@@ -103,7 +103,7 @@ $(function () {
     $("#thr").val(c.default_threshold).trigger("input");
     fillSkip($("#vidSkip")); fillSkip($("#camSkip"));
     const m = c.model;
-    $("#modelInfo").html([`${m.emb_dim}-D embedding`, `${m.img_size}px input`, `crop ${m.crop ?? "none"}`, `val acc ${m.best_val_acc}`]
+    $("#modelInfo").html([m.arch || "custom CNN", `${m.emb_dim}-D embedding`, `${m.img_size}px input`, `crop ${m.crop ?? "none"}`, `val acc ${m.best_val_acc}`]
       .map(t => `<span class="chip">${esc(String(t))}</span>`).join(""));
     setStatus(true, "server online");
     loadGallery();

@@ -10,6 +10,7 @@ from PIL import Image
 from torchvision import transforms
 
 from src.model import EmbeddingNet
+from src.model_pretrained import PretrainedEmbeddingNet
 
 # On LFW (250x250) the face found by the Haar detector is about this fraction of the image width.
 # Run `python -m backend.calibrate` to measure it on your own copy of LFW.
@@ -21,7 +22,10 @@ class FaceService:
     def __init__(self, model_dir="saved_model", gallery_path="backend/gallery.json"):
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.cfg = json.load(open(os.path.join(model_dir, "config.json")))
-        self.model = EmbeddingNet(self.cfg["emb_dim"])
+        if self.cfg.get("arch", "custom") == "custom":              # network trained from scratch (original model)
+            self.model = EmbeddingNet(self.cfg["emb_dim"])
+        else:                                                       # pretrained backbone + 128-D layer
+            self.model = PretrainedEmbeddingNet(self.cfg["arch"], self.cfg["emb_dim"], pretrained=False)
         self.model.load_state_dict(torch.load(os.path.join(model_dir, "model.pt"), map_location=self.device))
         self.model.to(self.device).eval()
 

@@ -49,7 +49,7 @@ def health():
 def config():
     return {"default_threshold": DEFAULT_THRESHOLD, "frame_skip_options": [2, 3, 4], "default_frame_skip": 3,
             "methods": ["centroid", "nearest"], "face_frac": FACE_FRAC,
-            "model": {k: svc.cfg.get(k) for k in ("emb_dim", "img_size", "crop", "margin", "mining", "best_val_acc")}}
+            "model": {k: svc.cfg.get(k) for k in ("arch", "emb_dim", "img_size", "crop", "margin", "mining", "best_val_acc")}}
 
 
 # ---------------------------------------------------------------- gallery
